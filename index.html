@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <title>Quantize - Modified</title>
+
+    <link rel="stylesheet" href="https://js.arcgis.com/3.46/esri/css/jsapi.css"/>
+
+    <style>
+        html, body {
+            height: 100%;
+            width: 100%;
+            margin: 0;
+            padding: 0;
+        }
+
+        #map {
+            height: 100%;
+            width: 100%;
+        }
+
+        /* EXERCISE 1: Modification des couleurs et largeurs de trait */
+        
+        /* Magnitude 0 - Changé en BLEU avec stroke-width à 3 */
+        path[data-classification="0"] {
+            fill: none;
+            stroke: #0000FF;  /* MODIFIÉ: Bleu au lieu de jaune */
+            stroke-width: 3;
+            stroke-opacity: 1;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        /* Magnitude 1 - Changé en VERT avec stroke-width à 7 */
+        path[data-classification="1"] {
+            fill: none;
+            stroke: #00FF00;  /* MODIFIÉ: Vert */
+            stroke-width: 7;  /* MODIFIÉ: 7 au lieu de 5 */
+            stroke-opacity: 0.85;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        /* Magnitude 2 - Changé en JAUNE avec stroke-width à 10 */
+        path[data-classification="2"] {
+            fill: none;
+            stroke: #FFFF00;  /* MODIFIÉ: Jaune */
+            stroke-width: 10; /* MODIFIÉ: 10 au lieu de 8 */
+            stroke-opacity: 0.7;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        /* Magnitude 3 - Changé en ORANGE avec stroke-width à 13 */
+        path[data-classification="3"] {
+            fill: none;
+            stroke: #FF8800;  /* MODIFIÉ: Orange */
+            stroke-width: 13; /* MODIFIÉ: 13 au lieu de 11 */
+            stroke-opacity: 0.45;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        /* Magnitude 4 - Gardé en ROUGE mais stroke-width à 25 */
+        path[data-classification="4"] {
+            fill: none;
+            stroke: #FF0000;  /* MODIFIÉ: Rouge plus pur */
+            stroke-width: 25; /* MODIFIÉ: 25 au lieu de 22 */
+            stroke-opacity: 0.2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        #legend svg {
+            vertical-align: middle;
+        }
+
+        /* EXERCISE 3: Style pour le popup personnalisé */
+        .custom-popup {
+            position: absolute;
+            background-color: white;
+            border: 2px solid #666;
+            border-radius: 8px;
+            padding: 15px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+            z-index: 1000;
+            min-width: 250px;
+            max-width: 400px;
+            font-family: Arial, sans-serif;
+            font-size: 13px;
+            display: none;
+            transition: all 0.1s ease;
+        }
+
+        .popup-title {
+            font-weight: bold;
+            font-size: 15px;
+            margin-bottom: 10px;
+            color: #333;
+            border-bottom: 2px solid #4285F4;
+            padding-bottom: 5px;
+        }
+
+        .popup-content {
+            line-height: 1.6;
+        }
+
+        .popup-close {
+            position: absolute;
+            top: 5px;
+            right: 10px;
+            cursor: pointer;
+            font-size: 20px;
+            color: #999;
+            font-weight: bold;
+        }
+
+        .popup-close:hover {
+            color: #333;
+        }
+    </style>
+
+    <script src="https://d3js.org/d3.v3.min.js"></script>
+    <script src="https://js.arcgis.com/3.46/"></script>
+
+    <script>
+        require([
+            "esri/map",
+            "esri/layers/FeatureLayer",
+            "esri/tasks/locator",
+            "esri/geometry/Point",
+            "dojo/_base/array",
+            "dojo/dom",
+            "dojo/dom-construct",
+            "dojo/number",
+            "dojo/on",
+            "dojo/parser",
+            "dojo/ready"
+        ], function (Map, FeatureLayer, Locator, Point, array, dom, domConstruct, number, on, parser, ready) {
+            parser.parse();
+
+            var map, layer, quantize, customPopup, geocoder;
+
+            ready(function () {
+                /* EXERCISE 2: Modification du centre et du zoom */
+                map = new Map("map", {
+                    basemap: "gray-vector",
+                    center: [-74.0060, 40.7128], /* MODIFIÉ: New York City au lieu de Tokyo */
+                    zoom: 6,  /* MODIFIÉ: Zoom à 6 au lieu de 4 */
+                    minZoom: 2,  /* Limite de zoom arrière (vue monde) */
+                    maxZoom: 12,  /* Limite de zoom avant (vue ville) */
+                    slider: true  /* Afficher le slider de zoom */
+                });
+
+                // Initialize geocoder for reverse geocoding with English language
+                geocoder = new Locator("https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer");
+                geocoder.outSpatialReference = map.spatialReference;
+
+                // EXERCISE 3: Créer le popup personnalisé
+                customPopup = domConstruct.create("div", {
+                    className: "custom-popup",
+                    id: "customPopup"
+                }, dom.byId("map"));
+
+                addEarthquakes();
+            });
+
+            function addEarthquakes() {
+                var earthquakes = new FeatureLayer("https://sampleserver6.arcgisonline.com/arcgis/rest/services/Earthquakes_Since1970/FeatureServer/0", {
+                    id: "earthquakes",
+                    styling: false,
+                    outFields: ["*"]  // Demander TOUS les champs disponibles
+                });
+
+                // Apply D3's Quantitative Scales
+                if (earthquakes.surfaceType === "svg") {
+                    quantize = d3.scale.quantize().domain([0, 9]).range(d3.range(5));
+
+                    on(earthquakes, "graphic-draw", function (evt) {
+                        var attrs = evt.graphic.attributes, 
+                            magnitude = (attrs && attrs.magnitude) || undefined, 
+                            range;
+                        range = quantize(magnitude);
+                        evt.node.setAttribute("data-classification", range);
+                    });
+
+                    /* EXERCISE 3: Gestionnaire de clic pour afficher le popup personnalisé */
+                    on(earthquakes, "click", function(evt) {
+                        var attrs = evt.graphic.attributes;
+                        var screenPoint = map.toScreen(evt.mapPoint);
+                        
+                        // Show loading message
+                        customPopup.innerHTML = '<div class="popup-title">Loading...</div><div class="popup-content">Fetching location information...</div>';
+                        customPopup.style.display = "block";
+                        customPopup.style.left = (screenPoint.x + 15) + "px";
+                        customPopup.style.top = (screenPoint.y - 50) + "px";
+                        
+                        // Use direct REST API call with langCode parameter for English results
+                        var lon = attrs.longitude;
+                        var lat = attrs.latitude;
+                        var geocodeUrl = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode" +
+                                        "?location=" + lon + "," + lat +
+                                        "&langCode=en" +  // Force English language
+                                        "&f=json";
+                        
+                        // Make AJAX request
+                        var xhr = new XMLHttpRequest();
+                        xhr.open('GET', geocodeUrl, true);
+                        xhr.onload = function() {
+                            if (xhr.status === 200) {
+                                try {
+                                    var response = JSON.parse(xhr.responseText);
+                                    var address = response.address;
+                                    var location = "Unknown location";
+                                    
+                                    // Try to build a meaningful location string
+                                    if (address.City && address.CountryCode) {
+                                        location = address.City + ", " + address.CountryCode;
+                                    } else if (address.Subregion && address.CountryCode) {
+                                        location = address.Subregion + ", " + address.CountryCode;
+                                    } else if (address.Region && address.CountryCode) {
+                                        location = address.Region + ", " + address.CountryCode;
+                                    } else if (address.CountryCode) {
+                                        location = address.CountryCode;
+                                    } else if (address.Match_addr) {
+                                        location = address.Match_addr;
+                                    }
+                                    
+                                    displayPopupContent(attrs, screenPoint, location);
+                                } catch (error) {
+                                    console.log("Error parsing geocode response:", error);
+                                    var fallbackLocation = getFallbackLocation(attrs);
+                                    displayPopupContent(attrs, screenPoint, fallbackLocation);
+                                }
+                            } else {
+                                // Request failed, use fallback
+                                console.log("Geocoding request failed:", xhr.status);
+                                var fallbackLocation = getFallbackLocation(attrs);
+                                displayPopupContent(attrs, screenPoint, fallbackLocation);
+                            }
+                        };
+                        xhr.onerror = function() {
+                            // Network error, use fallback
+                            console.log("Network error during geocoding");
+                            var fallbackLocation = getFallbackLocation(attrs);
+                            displayPopupContent(attrs, screenPoint, fallbackLocation);
+                        };
+                        xhr.send();
+                        
+                        // Empêcher la propagation de l'événement
+                        evt.stopPropagation();
+                    });
+                    
+                    function getFallbackLocation(attrs) {
+                        var fullLocation = attrs.name || "Unknown location";
+                        var location = fullLocation;
+                        
+                        // Mots-clés indiquant un séisme en mer
+                        var seaKeywords = ["OCEAN", "SEA", "ATLANTIC", "PACIFIC", "INDIAN", 
+                                          "MEDITERRANEAN", "CARIBBEAN", "GULF", "BAY", "STRAIT",
+                                          "RIDGE", "TRENCH", "BASIN", "CHANNEL"];
+                        
+                        var isAtSea = false;
+                        var upperLocation = fullLocation.toUpperCase();
+                        
+                        // Vérifier si le nom contient des mots-clés de mer
+                        for (var i = 0; i < seaKeywords.length; i++) {
+                            if (upperLocation.indexOf(seaKeywords[i]) > -1) {
+                                isAtSea = true;
+                                break;
+                            }
+                        }
+                        
+                        if (fullLocation.indexOf(':') > -1) {
+                            var parts = fullLocation.split(':');
+                            var country = parts[0].trim();
+                            var city = parts[1].trim();
+                            
+                            // Si en mer, afficher le pays/région, sinon afficher la ville
+                            if (isAtSea) {
+                                location = country;  // Garder le pays pour les séismes en mer
+                            } else {
+                                location = city;  // Afficher seulement la ville pour les séismes terrestres
+                            }
+                        }
+                        
+                        return location;
+                    }
+                    
+                    function displayPopupContent(attrs, screenPoint, location) {
+                        var magnitude = attrs.magnitude || "N/A";
+                        var depth = attrs.focal || "N/A";
+                        
+                        // Formater la date à partir des champs individuels
+                        var dateStr = "N/A";
+                        if (attrs.year_ && attrs.mo && attrs.dy) {
+                            var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", 
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+                            dateStr = attrs.dy + " " + months[attrs.mo - 1] + " " + attrs.year_;
+                            if (attrs.hr !== null && attrs.mn !== null) {
+                                dateStr += " " + (attrs.hr < 10 ? "0" : "") + attrs.hr + ":" + 
+                                          (attrs.mn < 10 ? "0" : "") + attrs.mn;
+                            }
+                        }
+
+                        // Coordonnées exactes du séisme
+                        var lat = attrs.latitude ? attrs.latitude.toFixed(3) : "N/A";
+                        var lon = attrs.longitude ? attrs.longitude.toFixed(3) : "N/A";
+                        
+                        // Informations sur les dégâts (optionnelles)
+                        var extraInfo = "";
+                        if (attrs.num_deaths && attrs.num_deaths > 0) {
+                            extraInfo += "<b>Deaths:</b> " + attrs.num_deaths + "<br/>";
+                        }
+                        if (attrs.num_injured && attrs.num_injured > 0) {
+                            extraInfo += "<b>Injured:</b> " + attrs.num_injured + "<br/>";
+                        }
+                        if (attrs.mill_damages && attrs.mill_damages > 0) {
+                            extraInfo += "<b>Damages:</b> $" + attrs.mill_damages + " million<br/>";
+                        }
+
+                        // Créer le contenu du popup
+                        var content = 
+                            '<span class="popup-close" onclick="document.getElementById(\'customPopup\').style.display=\'none\'">×</span>' +
+                            '<div class="popup-title">Earthquake Details</div>' +
+                            '<div class="popup-content">' +
+                            '<b>Location:</b> ' + location + '<br/>' +
+                            '<b>Magnitude:</b> ' + magnitude + '<br/>' +
+                            '<b>Date:</b> ' + dateStr + '<br/>' +
+                            '<b>Depth:</b> ' + depth + ' km<br/>' +
+                            '<b>Coordinates:</b> ' + lat + '°, ' + lon + '°<br/>' +
+                            extraInfo +
+                            '</div>';
+
+                        customPopup.innerHTML = content;
+                        customPopup.style.display = "block";
+                        
+                        // Attendre que le popup soit affiché pour obtenir ses dimensions réelles
+                        setTimeout(function() {
+                            var popupWidth = customPopup.offsetWidth;
+                            var popupHeight = customPopup.offsetHeight;
+                            var mapDiv = dom.byId("map");
+                            var mapWidth = mapDiv.offsetWidth;
+                            var mapHeight = mapDiv.offsetHeight;
+                            
+                            // Positionner le popup légèrement à droite et en haut du point cliqué
+                            var popupX = screenPoint.x + 15; // 15px à droite du point
+                            var popupY = screenPoint.y - popupHeight - 10; // 10px au-dessus du point
+
+                            // Ajustements si le popup dépasse les bords de l'écran
+                            
+                            // Droite - si dépasse, mettre à gauche du point
+                            if (popupX + popupWidth > mapWidth - 10) {
+                                popupX = screenPoint.x - popupWidth - 15;
+                            }
+                            
+                            // Gauche - si toujours hors limites
+                            if (popupX < 10) {
+                                popupX = 10;
+                            }
+                            
+                            // Haut - si dépasse, mettre en dessous du point
+                            if (popupY < 10) {
+                                popupY = screenPoint.y + 15;
+                            }
+                            
+                            // Bas
+                            if (popupY + popupHeight > mapHeight - 10) {
+                                popupY = mapHeight - popupHeight - 10;
+                            }
+
+                            customPopup.style.left = popupX + "px";
+                            customPopup.style.top = popupY + "px";
+                        }, 10);
+                    }
+
+                    // Fermer le popup quand on clique sur la carte
+                    on(map, "click", function(evt) {
+                        customPopup.style.display = "none";
+                    });
+
+                    createLegend();
+                } else {
+                    alert("Your browser does not support SVG.\nPlease use a modern web browser that supports SVG.");
+                    dom.byId("legend").innerHTML = "Your browser does not support SVG.";
+                }
+                map.addLayer(earthquakes);
+                return earthquakes;
+            }
+
+            function createLegend() {
+                var swatchTemplate =
+                    '<div>' +
+                    '<svg width="24" height="24" version="1.1" xmlns="https://www.w3.org/2000/svg">' +
+                    '<path d="M 11 11 L 12 11 L 12 12 L 11 12 Z" data-classification="${classification}" />' +
+                    '</svg>' +
+                    '<span>${label}</span>' +
+                    '</div>';
+
+                var html = "", inverted, data, legend = dom.byId("legend");
+
+                array.forEach(quantize.range(), function (rangeVal) {
+                    inverted = quantize.invertExtent(rangeVal);
+                    data = {
+                        label: number.format(inverted[0], { places: 2 }) + " - " + number.format(inverted[1], { places: 2 }),
+                        classification: rangeVal
+                    };
+                    html += esri.substitute(data, swatchTemplate);
+                });
+                legend.innerHTML = legend.innerHTML + html;
+            }
+        });
+    </script>
+</head>
+
+<body>
+<div id="map">
+    <div style="font-family: Lucida Grande,Helvetica,Arial,Verdana,sans-serif; font-size: 14px; position: absolute; right: 30px; top: 20px; z-index: 100; padding: 5px; border: 2px solid #666666; border-radius: 5px; background-color: white;">
+        <div id="legend">
+            <div style="padding: 6px; text-align: center;">
+                Earthquakes <br/> by Magnitude
+            </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>
